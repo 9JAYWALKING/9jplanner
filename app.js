@@ -233,7 +233,7 @@ function nowCard(b, t) {
   const actionable = k.act;
   const s = S.status[b.id]?.s;
   return `<section class="card now" style="--kc:${kc(b.kind)}">
-    <div class="now-top"><span class="kind">${esc(k.label)}${b.kind === 'P' && b.lec ? ' · ' + esc(LEC[b.lec].tier) : ''}</span><span>${b.start}–${b.end}</span></div>
+    <div class="now-top"><span class="kind">${b.phase === 'light' ? '가볍게 읽기' : b.phase === 'memo' ? '암기 회독' : esc(k.label) + (b.kind === 'P' && b.lec ? ' · ' + esc(LEC[b.lec].tier) : '')}</span><span>${b.start}–${b.end}</span></div>
     <h2 class="now-title">${esc(title(b))}</h2>
     ${subtitle(b) ? `<p class="now-text">${esc(subtitle(b))}</p>` : ''}
     <div class="bar"><i style="width:${total ? el / total * 100 : 0}%"></i></div>
