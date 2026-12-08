@@ -1,0 +1,16 @@
+{
+  "name": "9J 플래너",
+  "short_name": "9J 플래너",
+  "description": "지금 무엇을 공부할지 알려 주는 시험 대비 플래너",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f9fa",
+  "theme_color": "#f3f9fa",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
