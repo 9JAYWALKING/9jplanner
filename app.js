@@ -34,7 +34,7 @@ const snapshot = () => JSON.stringify(S);
 const KIND = {
   P: { label: '1회독', c: 'P', act: true, study: true }, R1: { label: '복습 R1', c: 'R', act: true, study: true },
   R2: { label: '누적 복습', c: 'R', act: true, study: true }, R3: { label: '최종 회독', c: 'R', act: true, study: true },
-  S: { label: '묶음 백지복습', c: 'R', act: true, study: true }, F: { label: '최종 확인', c: 'R', act: true, study: true },
+  S: { label: '정리', c: 'R', act: true, study: true }, F: { label: '최종 확인', c: 'R', act: true, study: true },
   E: { label: '역학', c: 'E', act: true, study: true }, C: { label: '수업', c: 'C' }, M: { label: '식사·휴식', c: 'M', light: true },
   N: { label: '마감 체크', c: 'N', act: true }, B: { label: '버퍼', c: 'B' }, X: { label: '시험', c: 'X' },
   T: { label: '정리·준비', c: 'C', act: true }, U: { label: '할 일', c: 'E', act: true, study: true },
@@ -59,7 +59,24 @@ function st(b) {
   return 'todo';
 }
 const BACKLOG_KINDS = new Set(['P', 'R1', 'R2', 'R3', 'S', 'E', 'U', 'F']);
-const backlog = () => allBlocks().filter(b => BACKLOG_KINDS.has(b.kind) && ['missed', 'part', 'skip'].includes(st(b)));
+/** 밀린 것: 1회독(P)이 먼저, 그다음 오래된 순. 복습보다 밀린 것을 먼저 한다. */
+const backlog = () => allBlocks().filter(b => BACKLOG_KINDS.has(b.kind) && ['missed', 'part', 'skip'].includes(st(b)))
+  .sort((a, b) => (b.kind === 'P') - (a.kind === 'P') || a.date.localeCompare(b.date) || toMin(a.start) - toMin(b.start));
+const YIELD_KINDS = new Set(['R1', 'S', 'R2', 'R3']);
+/** 복습 블록 시간에 밀린 것 맨 앞을 넣는다. 복습 블록은 '양보'로 닫고(R1 강의는 다음 R1로 넘어간다). */
+function yieldTo(id) {
+  const b = allBlocks().find(x => x.id === id); if (!b) return;
+  const target = backlog().find(x => x.id !== id); if (!target) return;
+  undoStack = snapshot();
+  const t = now();
+  let start = toMin(b.start);
+  if (b.date === ymd(t)) start = Math.max(start, Math.ceil(toMin(hm(t)) / 5) * 5);
+  const end = Math.min(start + mins(target), Math.max(toMin(b.end), start + 15));
+  S.edits[target.id] = Object.assign({}, S.edits[target.id], { date: b.date, start: fromMin(start), end: fromMin(end), movedFrom: target.movedFrom || ` ${target.start}`, movedToBuffer: undefined });
+  delete S.status[target.id];
+  S.status[id] = { s: 'drop', at: t.toISOString(), yielded: target.id };
+  save(); closeSheet(); render(); toast({ text: `밀린 ${title(target)}부터`, undo: true });
+}
 
 function title(b) {
   const L = b.lec && LEC[b.lec];
@@ -77,11 +94,12 @@ function title(b) {
 }
 function subtitle(b) {
   const t = b.text || '';
-  if (b.kind === 'P') return t.replace(/^\[[^\]]+\]\s*\d+\s*/, '');
+  if (b.kind === 'P') return t.replace(/^\[[^\]]+\]\s*/, '').replace(/^\d+\s+/, '');
   if (b.kind === 'C') return t.replace(/^수업\s*(—\s*)?/, '');
+  if (b.kind === 'R1' && b.date > ymd(now())) { const pl = Object.keys(LEC).filter(x => LEC[x].p1 === addDays(b.date, -1) && !LEC[x].light); return pl.length ? `예정: ${pl.map(x => x + '강').join(' · ')} — 전날 1회독한 강의` : '전날 1회독한 강의를 복습'; }
   if (b.kind === 'R1') { const l = r1Due(b); return l.length ? `${l.map(x => x + '강').join(' · ')} — 틀린 것 다시 풀기 → JBL` : '복습할 강의 없음 — 오답 복습 10분'; }
   if (b.kind === 'R2') return `${(b.lecs || []).length}개 강의 · ${t}`;
-  if (b.kind === 'B') { const n = backlog().length; return n ? `밀린 것 ${n}개를 여기서 끝낸다` : '밀린 것 없음 — JBL 랜덤 10장 또는 일찍 마감'; }
+  if (b.kind === 'B') { const n = backlog().length; return n ? `밀린 것 ${n}개 먼저 — 1회독부터, 다 끝나면 오늘 복습` : '밀린 것 없음 — 오늘 본 강의 JBL 10장 또는 일찍 마감'; }
   if (b.kind === 'N') return '회독 기록 · 틀린 문항 수 · 내일 확인';
   const i = t.indexOf(' — ');
   return i >= 0 ? t.slice(i + 3) : (title(b) === t ? '' : t);
@@ -94,7 +112,7 @@ function p1Info(l) {
   if (r.p1) return { done: true, date: r.p1 };
   if (r.p1off) return { done: false };
   if (L.done) return { done: true, date: '2026-12-07' };
-  const ps = allBlocks().filter(b => b.kind === 'P' && b.lec == l);
+  const ps = allBlocks().filter(b => b.kind === 'P' && b.lec == l && b.phase !== 'memo');
   if (!ps.length) return { done: false };
   if (ps.every(b => S.status[b.id]?.s === 'done')) {
     const dt = ps.map(b => S.status[b.id].at.slice(0, 10)).sort().pop();
@@ -111,7 +129,7 @@ function r1Due(b) {
   const out = [];
   for (const l of Object.keys(LEC)) {
     const p = p1Info(l);
-    if (p.done && !LEC[l].done && p.date < b.date && !(S.rev[l] || {}).r1) out.push(+l);
+    if (p.done && !LEC[l].done && !LEC[l].light && p.date < b.date && !(S.rev[l] || {}).r1) out.push(+l);
   }
   // 계획된 R1이면, 실제 1회독 날짜와 관계없이 그 전날까지 끝낸 강의만
   return out.sort((a, c) => (p1Info(a).date || '').localeCompare(p1Info(c).date || '') || a - c);
@@ -184,7 +202,7 @@ RECIPE['반찝'] = RECIPE['킹찝']; RECIPE['첫 담당'] = RECIPE['탈족'];
 const R1STEPS = [['틀린 문항만 보기로 X·△ 다시 풀기', 55], ['JBL 표제만 보고 말하기', 35], ['막힌 카드만 Wiki 1분', 10]];
 function steps(b) {
   let rec = null;
-  if (b.kind === 'P' && b.lec && LEC[b.lec].parts === 1 && !S.edits[b.id]?.text) rec = RECIPE[LEC[b.lec].tier];
+  if (b.kind === 'P' && b.lec && !b.phase && LEC[b.lec].parts === 1 && !S.edits[b.id]?.text) rec = RECIPE[LEC[b.lec].tier];
   if (b.kind === 'R1' && r1Due(b).length) rec = R1STEPS;
   if (!rec) return null;
   const total = mins(b); let acc = 0;
@@ -193,7 +211,7 @@ function steps(b) {
 
 /* ---------- 화면: 지금 ---------- */
 function examChips(today) {
-  return DATA.exams.map(e => {
+  return DATA.exams.filter(e => !e.minor).map(e => {
     const diff = Math.round((dObj(e.date) - dObj(today)) / 864e5);
     const txt = diff > 0 ? `D-${diff}` : diff === 0 ? 'D-day' : '끝';
     return `<span class="chip ${e.main ? 'main' : ''} ${diff < 0 ? 'done' : ''}">${esc(e.name)} <b>${txt}</b></span>`;
@@ -209,7 +227,9 @@ function nowCard(b, t) {
   let extra = '';
   if (b.kind === 'R2' && b.lecs) extra = `<div class="lecs">${b.lecs.map(l => `<span class="${(S.rev[l] || {}).r2 ? 'done' : ''}">${l}강</span>`).join('')}</div>`;
   if (b.kind === 'B') extra = bufferList();
-  if (b.kind === 'P' && b.lec >= 33 && ![36, 46].includes(+b.lec)) extra += '<p class="hint">Wiki가 아직 없으면 J → 해설 → JBL 순서로 하고, Wiki는 올라온 날 버퍼에서.</p>';
+  if (b.kind === 'N') extra += '<button type="button" class="btn soft" style="width:100%;margin-top:12px" data-tab="log">오늘 기록 쓰기</button>';
+  const top = YIELD_KINDS.has(b.kind) && !S.status[b.id] ? backlog().find(x => x.id !== b.id) : null;
+  if (top) extra += `<div class="yield"><div><b>밀린 것이 먼저예요</b><span>${esc(title(top))} · ${durTxt(mins(top))}${backlog().length > 1 ? ' 외 ' + (backlog().length - 1) + '개' : ''}</span></div><button type="button" class="btn small primary" data-yield="${b.id}">밀린 것 먼저</button></div>`;
   const actionable = k.act;
   const s = S.status[b.id]?.s;
   return `<section class="card now" style="--kc:${kc(b.kind)}">
@@ -222,7 +242,8 @@ function nowCard(b, t) {
     ${actionable ? `<div class="actions">
       <button type="button" class="btn primary" data-set="${b.id}" data-s="${s === 'done' ? '' : 'done'}">${s === 'done' ? '완료 취소' : '완료'}</button>
       <button type="button" class="btn soft" data-set="${b.id}" data-s="part">일부만</button>
-      <button type="button" class="btn soft" data-set="${b.id}" data-s="skip">미루기</button></div>` : ''}
+      <button type="button" class="btn soft" data-set="${b.id}" data-s="skip">미루기</button></div>
+    <button type="button" class="more10" data-more="${b.id}">10분 더 하기 · 끝 ${b.end} → ${fromMin(Math.min(toMin(b.end) + 10, 1439))}</button>` : ''}
   </section>`;
 }
 function bufferList() {
@@ -234,14 +255,15 @@ const flagTxt = s => ({ missed: '체크 안 함', part: '일부만 함', skip: '
 function renderNow() {
   const t = now(), today = ymd(t);
   const blocks = dayBlocks(today);
-  const cur = blocks.find(b => startAt(b) <= t && t < endAt(b) && b.kind !== 'B') || blocks.find(b => startAt(b) <= t && t < endAt(b));
-  const upcoming = blocks.filter(b => startAt(b) > t);
+  const live = blocks.filter(b => startAt(b) <= t && t < endAt(b) && S.status[b.id]?.s !== 'drop');
+  const cur = live.filter(b => b.kind !== 'B').sort((a, b) => toMin(b.start) - toMin(a.start))[0] || live[0];
+  const upcoming = blocks.filter(b => startAt(b) > t && S.status[b.id]?.s !== 'drop');
   const recent = backlog().filter(b => st(b) === 'missed' && b.date === today && (t - endAt(b)) < 3 * 3600e3).pop();
   const bl = backlog().filter(b => !(cur && b.id === cur.id) && !(recent && b.id === recent.id));
   const study = blocks.filter(b => KIND[b.kind]?.study);
   const doneM = study.reduce((a, b) => a + (st(b) === 'done' ? mins(b) : st(b) === 'part' ? mins(b) / 2 : 0), 0);
   const planM = study.reduce((a, b) => a + mins(b), 0);
-  let h = `<header class="head"><div><div class="sub">${md(today)} ${wd(today)}요일</div><h1>${greet(t, blocks)}</h1></div></header>
+  let h = `<header class="head"><div><div class="sub">${md(today)} ${wd(today)}요일</div><h1>${greet(t, blocks)}</h1></div><time class="clock" data-clock>${hm(t)}</time></header>
     <div class="chips">${examChips(today)}</div>`;
   if (recent) h += `<section class="card ask" style="--kc:${kc(recent.kind)}"><div class="ask-q"><span class="muted small">방금 끝남 · ${recent.start}–${recent.end}</span><b>${esc(title(recent))}</b><span>했나요?</span></div>
     <div class="ask-a"><button type="button" class="btn small primary" data-set="${recent.id}" data-s="done">했다</button><button type="button" class="btn small soft" data-set="${recent.id}" data-s="part">일부</button><button type="button" class="btn small soft" data-set="${recent.id}" data-s="skip">못 함</button></div></section>`;
@@ -301,7 +323,7 @@ function renderPlan() {
   let sel = S.ui.day && dates.includes(S.ui.day) ? S.ui.day : (dates.includes(today) ? today : dates[0]);
   const mode = S.ui.planMode || 'day';
   let h = `<header class="head"><div><div class="sub">${mode === 'day' ? md(sel) + ' ' + wd(sel) + '요일' : '시험까지 전체'}</div><h1>일정</h1></div>
-    <div class="seg" role="group" aria-label="보기"><button type="button" data-mode="day" aria-pressed="${mode === 'day'}">하루</button><button type="button" data-mode="week" aria-pressed="${mode === 'week'}">전체</button></div></header>`;
+    <div class="head-tools">${mode === 'day' && sel !== today && dates.includes(today) ? `<button type="button" class="today-btn" data-day="${today}">오늘</button>` : ''}<div class="seg" role="group" aria-label="보기"><button type="button" data-mode="day" aria-pressed="${mode === 'day'}">하루</button><button type="button" data-mode="week" aria-pressed="${mode === 'week'}">전체</button></div></div></header>`;
   if (mode === 'week') return h + renderWeek(dates, today);
   const examDates = new Set(DATA.exams.map(e => e.date));
   h += `<div class="days" id="days">${dates.map(d => `<button type="button" class="day ${d === today ? 'today' : ''} ${examDates.has(d) ? 'exam' : ''}" data-day="${d}" aria-pressed="${d === sel}"><span>${wd(d)}</span><b>${dObj(d).getDate()}</b><i></i></button>`).join('')}</div>`;
@@ -374,7 +396,7 @@ function renderLog() {
   const past = Object.keys(S.logs).sort().reverse().filter(x => x !== d);
   if (past.length) h += `<div class="section-title"><span>지난 기록</span></div><div class="loglist">${past.map(x => { const l = S.logs[x]; return `<button type="button" class="logitem" data-logday="${x}" style="border:0;text-align:left;width:100%"><b>${md(x)}</b>X ${l.x || 0} · △ ${l.tri || 0}${l.cond ? ' · ' + ['지침', '별로', '보통', '좋음', '최고'][l.cond - 1] : ''}${l.sleep ? ' · 잠 ' + l.sleep + '시간' : ''}${l.memo ? `<div class="muted small">${esc(l.memo)}</div>` : ''}</button>`; }).join('')}</div>`;
   h += `<div class="section-title"><span>설정</span></div><section class="card">
-    <p class="small muted" style="margin-top:0">기록은 이 폰에만 저장돼요. 폰을 바꾸거나 사파리 데이터를 지우기 전에 백업해 두세요.</p>
+    <p class="small muted" style="margin-top:0">기록은 이 폰에만 저장돼요. 폰을 바꾸거나 사파리 데이터를 지우기 전에 백업해 두세요. <b>${S.ui.lastBackup ? '마지막 백업 ' + md(S.ui.lastBackup.slice(0, 10)) : '아직 백업 안 함'}</b></p>
     <div class="grid-actions" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn soft" data-export>백업 내보내기</button><button class="btn soft" data-import>백업 불러오기</button>
     <button class="btn soft" data-install style="grid-column:1/-1">홈 화면에 앱으로 추가하는 법</button>
     <button class="btn soft danger" data-reset style="grid-column:1/-1">기록 모두 지우기</button></div></section>
@@ -467,6 +489,8 @@ document.addEventListener('click', e => {
   if (d.open) { sheetCtx = () => openBlock(d.open); return openBlock(d.open); }
   if (d.backlog !== undefined) { sheetCtx = openBacklog; return openBacklog(); }
   if (d.buffer) return moveToBuffer(d.buffer);
+  if (d.yield) return yieldTo(d.yield);
+  if (d.more) { const b = allBlocks().find(x => x.id === d.more); if (!b) return; undoStack = snapshot(); S.edits[b.id] = Object.assign({}, S.edits[b.id], { end: fromMin(Math.min(toMin(b.end) + 10, 1439)) }); save(); render(); toast({ text: `${b.end} → ${fromMin(Math.min(toMin(b.end) + 10, 1439))}까지`, undo: true }); return; }
   if (d.edit) { sheetCtx = null; return openEdit(d.edit); }
   if (d.add) { sheetCtx = null; return openEdit('', d.add); }
   if (d.del) {
@@ -495,7 +519,11 @@ document.addEventListener('click', e => {
   if (d.logday) { S.ui.logDay = d.logday; save(); render(); window.scrollTo(0, 0); return; }
   if (d.export !== undefined) {
     const blob = new Blob([JSON.stringify({ app: '9j-planner', v: 1, at: now().toISOString(), state: S }, null, 1)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `9j-planner-backup-${ymd(now())}.json`; a.click(); return;
+    const name = `9j-planner-backup-${ymd(now())}.json`;
+    S.ui.lastBackup = now().toISOString(); save();
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: '9J 플래너 백업' }).catch(() => {}); render(); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); render(); return;
   }
   if (d.import !== undefined) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
@@ -529,7 +557,19 @@ document.addEventListener('submit', e => {
 });
 
 render();
+setInterval(() => { document.querySelectorAll('[data-clock]').forEach(el => { el.textContent = hm(now()); }); }, 5000);
 setInterval(() => { if (document.getElementById('sheet').hidden && !document.activeElement?.matches('input,textarea,select')) render(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+// 일정(하루)에서 좌우로 밀면 앞뒤 날짜
+let touch0 = null;
+document.getElementById('view').addEventListener('touchstart', e => { if (tab === 'plan' && (S.ui.planMode || 'day') === 'day' && !e.target.closest('.days')) touch0 = { x: e.touches[0].clientX, y: e.touches[0].clientY }; else touch0 = null; }, { passive: true });
+document.getElementById('view').addEventListener('touchend', e => {
+  if (!touch0) return;
+  const dx = e.changedTouches[0].clientX - touch0.x, dy = e.changedTouches[0].clientY - touch0.y; touch0 = null;
+  if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+  const ds = planDates(), i = ds.indexOf(S.ui.day); const j = i + (dx < 0 ? 1 : -1);
+  if (i < 0 || j < 0 || j >= ds.length) return;
+  S.ui.day = ds[j]; save(); render();
+}, { passive: true });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');
 })();
