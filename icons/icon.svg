@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <title>9JAYWALKING</title>
-  <rect width="64" height="64" rx="14" fill="#087f99"/>
+  <rect width="64" height="64" rx="14" fill="#111111"/>
   <g fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
     <path d="M29 30h-9a7 7 0 0 1-7-7v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v20a7 7 0 0 1-7 7h-6"/>
     <path d="M40 15h11v27a7 7 0 0 1-14 0"/>
