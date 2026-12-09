@@ -1,4 +1,4 @@
-﻿/* 9J 플래너 — 계획(plan-data.js) + 내 기록(localStorage)으로 "지금 무엇을 할지"를 보여 준다. */
+/* 9J 플래너 — 계획(plan-data.js) + 내 기록(localStorage)으로 "지금 무엇을 할지"를 보여 준다. */
 (() => {
 'use strict';
 const DATA = window.PLAN_DATA;
@@ -33,8 +33,8 @@ const snapshot = () => JSON.stringify(S);
 /* ---------- 블록 ---------- */
 const KIND = {
   P: { label: '1회독', c: 'P', act: true, study: true }, R1: { label: '복습 R1', c: 'R', act: true, study: true },
-  R2: { label: '누적 복습', c: 'R', act: true, study: true }, R3: { label: '최종 회독', c: 'R', act: true, study: true },
-  S: { label: '정리', c: 'R', act: true, study: true }, F: { label: '최종 확인', c: 'R', act: true, study: true },
+  R2: { label: '주제 회독', c: 'R', act: true, study: true }, R3: { label: '최종 회독', c: 'R', act: true, study: true },
+  S: { label: '훑기·정리', c: 'R', act: true, study: true }, F: { label: '최종 확인', c: 'R', act: true, study: true },
   E: { label: '역학', c: 'E', act: true, study: true }, C: { label: '수업', c: 'C' }, M: { label: '식사·휴식', c: 'M', light: true },
   N: { label: '마감 체크', c: 'N', act: true }, B: { label: '버퍼', c: 'B' }, X: { label: '시험', c: 'X' },
   T: { label: '정리·준비', c: 'C', act: true }, U: { label: '할 일', c: 'E', act: true, study: true },
@@ -53,6 +53,7 @@ const mins = b => toMin(b.end) - toMin(b.start);
 function st(b) {
   const s = S.status[b.id]?.s;
   if (s) return s;
+  if (b.done) return 'done';
   const t = now();
   if (KIND[b.kind]?.act && b.kind !== 'N' && endAt(b) <= t) return 'missed';
   if (startAt(b) <= t && t < endAt(b)) return 'now';
@@ -85,7 +86,7 @@ function title(b) {
     case 'P': return `${b.lec}강 ${L ? L.title : ''}`;
     case 'C': return b.classes === 'PBL' ? 'PBL' : `수업 ${b.classes || ''}${b.classes && b.classes !== 'PBL' ? '강' : ''}`;
     case 'R1': return 'R1 · 어제 본 강의 복습';
-    case 'R2': return 'R2 · 누적 복습';
+    case 'R2': return '주제 회독';
     case 'B': return '버퍼 · 밀린 것 처리';
     case 'N': return '마감 체크';
     case 'E': return b.text.startsWith('역학 3시간') ? '역학 3시간' : '역학';
@@ -98,7 +99,7 @@ function subtitle(b) {
   if (b.kind === 'C') return t.replace(/^수업\s*(—\s*)?/, '');
   if (b.kind === 'R1' && b.date > ymd(now())) { const pl = Object.keys(LEC).filter(x => LEC[x].p1 === addDays(b.date, -1) && !LEC[x].light); return pl.length ? `예정: ${pl.map(x => x + '강').join(' · ')} — 전날 1회독한 강의` : '전날 1회독한 강의를 복습'; }
   if (b.kind === 'R1') { const l = r1Due(b); return l.length ? `${l.map(x => x + '강').join(' · ')} — 틀린 것 다시 풀기 → JBL` : '복습할 강의 없음 — 오답 복습 10분'; }
-  if (b.kind === 'R2') return `${(b.lecs || []).length}개 강의 · ${t}`;
+  if (b.kind === 'R2') return t;
   if (b.kind === 'B') { const n = backlog().length; return n ? `밀린 것 ${n}개 먼저 — 1회독부터, 다 끝나면 오늘 복습` : '밀린 것 없음 — 오늘 본 강의 JBL 10장 또는 일찍 마감'; }
   if (b.kind === 'N') return '회독 기록 · 틀린 문항 수 · 내일 확인';
   const i = t.indexOf(' — ');
@@ -114,11 +115,11 @@ function p1Info(l) {
   if (L.done) return { done: true, date: '2026-12-07' };
   const ps = allBlocks().filter(b => b.kind === 'P' && b.lec == l && b.phase !== 'memo');
   if (!ps.length) return { done: false };
-  if (ps.every(b => S.status[b.id]?.s === 'done')) {
-    const dt = ps.map(b => S.status[b.id].at.slice(0, 10)).sort().pop();
+  if (ps.every(b => b.done || S.status[b.id]?.s === 'done')) {
+    const dt = ps.map(b => S.status[b.id] ? S.status[b.id].at.slice(0, 10) : b.date).sort().pop();
     return { done: true, date: dt };
   }
-  return { done: false, partial: ps.some(b => S.status[b.id]?.s === 'done') };
+  return { done: false, partial: ps.some(b => b.done || S.status[b.id]?.s === 'done') };
 }
 function stage(l) {
   const p = p1Info(l); if (!p.done) return 0;
@@ -140,6 +141,7 @@ function markReviews(b, on) {
   const set = (l, k) => { S.rev[l] = S.rev[l] || {}; if (on) S.rev[l][k] = S.rev[l][k] || at; else delete S.rev[l][k]; };
   if (b.kind === 'R1') { const ls = on ? r1Due(b) : (S.status[b.id]?.lecs || []); ls.forEach(l => set(l, 'r1')); return ls; }
   if (b.kind === 'R2') { const ls = (b.lecs || []).filter(l => p1Info(l).done); ls.forEach(l => set(l, 'r2')); return ls; }
+  if (b.kind === 'R3' && b.lecs && b.lecs.length) { const ls = b.lecs.filter(l => p1Info(l).done); ls.forEach(l => set(l, 'r3')); return ls; }
   if (b.kind === 'R3') { const r = r3Range(b); if (r) { const ls = []; for (let l = r[0]; l <= r[1]; l++) if (p1Info(l).done) { set(l, 'r3'); ls.push(l); } return ls; } }
   return [];
 }
@@ -243,7 +245,7 @@ function nowCard(b, t) {
       <button type="button" class="btn primary" data-set="${b.id}" data-s="${s === 'done' ? '' : 'done'}">${s === 'done' ? '완료 취소' : '완료'}</button>
       <button type="button" class="btn soft" data-set="${b.id}" data-s="part">일부만</button>
       <button type="button" class="btn soft" data-set="${b.id}" data-s="skip">미루기</button></div>
-    <button type="button" class="more10" data-more="${b.id}">10분 더 하기 · 끝 ${b.end} → ${fromMin(Math.min(toMin(b.end) + 10, 1439))}</button>` : ''}
+    ${toMin(b.end) > 1430 ? '' : `<button type="button" class="more10" data-more="${b.id}">10분 더 하기 · 끝 ${b.end} → ${fromMin(Math.min(toMin(b.end) + 10, 1439))}</button>`}` : ''}
   </section>`;
 }
 function bufferList() {
@@ -282,7 +284,6 @@ function greet(t, blocks) {
   const h = t.getHours();
   if (!blocks.length) return '쉬는 날';
   if (h < 7) return '좋은 아침';
-  if (h >= 23) return '오늘 끝';
   const ex = DATA.exams.find(e => e.date === ymd(t));
   if (ex) return `${ex.name} 시험 날`;
   return '지금 할 일';
@@ -367,9 +368,9 @@ function renderProgress() {
   <section class="card"><h2>1회독</h2><div class="big"><b>${doneN}</b><span>/ 60강 · 오늘 목표 ${planTodayN}강</span></div>
     <div class="bar" style="--kc:var(--brand)"><i style="width:${doneN / 60 * 100}%"></i></div>
     <div class="pace ${pace[0]}">${pace[1]}</div>
-    <div class="stats"><div class="stat"><b>${st2}</b><span>R1 복습</span></div><div class="stat"><b>${st3}</b><span>2차 복습</span></div><div class="stat"><b>${st4}</b><span>최종 회독</span></div></div></section>
+    <div class="stats"><div class="stat"><b>${st2}</b><span>R1 복습</span></div><div class="stat"><b>${st3}</b><span>주제 회독</span></div><div class="stat"><b>${st4}</b><span>최종 회독</span></div></div></section>
   <section class="card"><h2>강의별 단계 <span class="small muted">— 눌러서 고치기</span></h2><div class="grid60">${ids.map(l => { const late = !p1Info(l).done && LEC[l].p1 && LEC[l].p1 < today; return `<button type="button" class="cell ${late ? 'late' : ''}" data-s="${stage(l)}" data-lec="${l}" aria-label="${l}강 ${esc(LEC[l].title)}">${l}</button>`; }).join('')}</div>
-    <div class="legend"><span><i></i>미학습</span><span><i style="background:color-mix(in srgb,var(--brand) 18%,var(--card))"></i>1회독</span><span><i style="background:color-mix(in srgb,var(--brand) 38%,var(--card))"></i>R1</span><span><i style="background:color-mix(in srgb,var(--brand) 62%,var(--card))"></i>2차</span><span><i style="background:var(--brand)"></i>최종</span><span><i style="background:var(--bad);border-radius:50%;width:8px;height:8px"></i>계획일 지남</span></div></section>`;
+    <div class="legend"><span><i></i>미학습</span><span><i style="background:color-mix(in srgb,var(--brand) 18%,var(--card))"></i>1회독</span><span><i style="background:color-mix(in srgb,var(--brand) 38%,var(--card))"></i>R1</span><span><i style="background:color-mix(in srgb,var(--brand) 62%,var(--card))"></i>주제 회독</span><span><i style="background:var(--brand)"></i>최종</span><span><i style="background:var(--bad);border-radius:50%;width:8px;height:8px"></i>계획일 지남</span></div></section>`;
   const dates = planDates();
   const per = dates.map(d => { const s = dayBlocks(d).filter(b => KIND[b.kind]?.study); return { d, plan: s.reduce((a, b) => a + mins(b), 0), done: s.reduce((a, b) => a + (st(b) === 'done' ? mins(b) : st(b) === 'part' ? mins(b) / 2 : 0), 0) }; });
   const max = Math.max(...per.map(x => x.plan), 60);
@@ -460,7 +461,7 @@ function openLecture(l) {
   openSheet(`<div class="kind" style="color:var(--brand)">${esc(L.tier)} · ${esc(L.prof)}</div><h3>${l}강 ${esc(L.title)}</h3>
     <div class="meta">${L.p1 ? `1회독 계획 ${md(L.p1)} · ${durTxt(L.min)}` : '이미 1회독 완료'}${L.classDate ? ` · 수업 ${md(L.classDate)}` : ''}</div>
     <dl class="info"><dt>최근 출제</dt><dd>${esc(L.recent)} <span class="muted small">(21·22·23·25년)</span></dd><dt>J 문항</dt><dd>${L.jn}개</dd><dt>초점</dt><dd>${esc(L.focus || '—')}</dd></dl>
-    <div class="toggles">${T('p1', '1회독', p.done, p.date)}${T('r1', 'R1 복습', !!r.r1 || L.done, r.r1)}${T('r2', '2차 복습', !!r.r2, r.r2)}${T('r3', '최종 회독', !!r.r3, r.r3)}</div>
+    <div class="toggles">${T('p1', '1회독', p.done, p.date)}${T('r1', 'R1 복습', !!r.r1 || L.done, r.r1)}${T('r2', '주제 회독', !!r.r2, r.r2)}${T('r3', '최종 회독', !!r.r3, r.r3)}</div>
     <p class="small muted">블록을 완료하면 자동으로 켜져요. 실제와 다르면 여기서 눌러 고치세요.</p>`);
 }
 
